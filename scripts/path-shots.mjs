@@ -722,6 +722,25 @@ if (!context) {
   process.exit(2);
 }
 
+// Local extension: a headless host cannot sign in via --login, and --profile
+// forces a headed launch (which needs a display). Read Playwright cookie objects
+// from PATH_RECORDER_COOKIES (JSON array) and apply them before any navigation
+// so an already-authenticated session works on a headless machine.
+{
+  const raw = process.env.PATH_RECORDER_COOKIES;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length) {
+        await context.addCookies(parsed);
+        console.log(`  cookies: injected ${parsed.length} from PATH_RECORDER_COOKIES`);
+      }
+    } catch {
+      console.warn('  warning: PATH_RECORDER_COOKIES is not valid JSON; ignoring');
+    }
+  }
+}
+
 /**
  * The humanizer, and the pages it drives. `pageLog` is why a `clickNewPage` flow
  * can be reviewed: each tab is its own recording, and the review sheet needs to
@@ -1272,7 +1291,44 @@ try {
     if (step.check) await human.check(step.check);
     if (step.goto) {
       const url = expand(step.goto);
-      await page.goto(url.startsWith('http') ? url : `${baseUrl}${url}`, { waitUntil: 'domcontentloaded' });
+      const target = url.startsWith('http') ? url : `${baseUrl}${url}`;
+      // Dev/staging deployments intermittently drop connections mid-navigation
+      // (net::ERR_NETWORK_CHANGED, chunk-load failures). These show up four ways:
+      // a transport error on goto, an auth bounce to the login route, a JS bundle
+      // that never mounts (blank body), or an error boundary. Retry each a few
+      // times before giving up.
+      const GOTO_TRIES = 5;
+      const isAuthBounce = (href) =>
+        /\/(login|signin|sign-in|auth)(\/|\?|#|$)/i.test(new URL(href).pathname + '/');
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await page.goto(target, { waitUntil: 'domcontentloaded' });
+        } catch (e) {
+          const transient = /ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET|ERR_CONNECTION_REFUSED|ERR_CONNECTION_CLOSED|ERR_CONNECTION_ABORTED|ERR_ABORTED|ERR_TIMED_OUT|ERR_EMPTY_RESPONSE|ERR_HTTP2|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED/.test(String(e.message));
+          if (attempt < GOTO_TRIES && transient) {
+            console.log(`  goto retry ${attempt}/${GOTO_TRIES - 1}: ${String(e.message).split('\n')[0]}`);
+            await new Promise((r) => setTimeout(r, 2000 * attempt));
+            continue;
+          }
+          throw e;
+        }
+        // Give the SPA a beat to boot, then self-heal the transient post-navigation
+        // failure modes: auth bounce, unmounted JS bundle, or an error boundary.
+        await new Promise((r) => setTimeout(r, 3500));
+        if (attempt < GOTO_TRIES) {
+          const bodyText = (await page.locator('body').innerText().catch(() => '')) || '';
+          const onScreen = bodyText.replace(/\s+/g, ' ').trim();
+          if (isAuthBounce(page.url())) {
+            console.log(`  goto bounced to auth (${page.url()}) — retry ${attempt}/${GOTO_TRIES - 1}`);
+            continue;
+          }
+          if (!onScreen || /reload page/i.test(onScreen)) {
+            console.log(`  goto landed blank${onScreen ? ' (error boundary)' : ''} — retry ${attempt}/${GOTO_TRIES - 1}`);
+            continue;
+          }
+        }
+        break;
+      }
       await human.arrive();
     }
     if (step.fill) {

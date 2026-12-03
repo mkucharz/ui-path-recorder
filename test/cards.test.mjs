@@ -8,6 +8,9 @@
  * worst case and measures it.
  */
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright-core';
 import {
@@ -84,6 +87,45 @@ test('the intro is 0 of N and the end card is all N', () => {
   // counter goes at the end, not a number beside every row.
   assert.match(intro, /grid-template-columns: 1\.05em 1fr/);
   assert.doesNotMatch(intro, /class="pc-num"/);
+});
+
+test('an intro card can carry the product logo', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'path-card-logo-'));
+  // 1x1 transparent PNG — the smallest thing a browser can still decode.
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  writeFileSync(join(dir, 'logo.png'), png);
+
+  const html = cardHtml(
+    {
+      ...PLAN,
+      __dir: dir,
+      video: { ...PLAN.video, intro: { ...PLAN.video.intro, logo: 'logo.png', logoAlt: 'Acme', logoWidth: 180 } },
+    },
+    'intro',
+  );
+  // The file is inlined, so the card does not depend on the file still being
+  // there when the recording is played.
+  assert.match(html, /<img class="pc-logo" src="data:image\/png;base64,[A-Za-z0-9+/=]+" alt="Acme" data-pc-logo>/);
+  assert.match(html, /\.pc-logo \{[^}]*width: 180px/);
+  // Above the title: the logo is the first thing a viewer reads.
+  assert.ok(html.indexOf('data-pc-logo') < html.indexOf('<h1>'));
+
+  // A path that is not there draws no broken image, and an http(s) logo is
+  // passed through rather than fetched at plan time.
+  assert.doesNotMatch(
+    cardHtml({ ...PLAN, video: { ...PLAN.video, intro: { ...PLAN.video.intro, logo: join(dir, 'nope.png') } } }, 'intro'),
+    /data-pc-logo/,
+  );
+  assert.match(
+    cardHtml(
+      { ...PLAN, video: { ...PLAN.video, intro: { ...PLAN.video.intro, logo: 'https://cdn.test/logo.svg' } } },
+      'intro',
+    ),
+    /src="https:\/\/cdn\.test\/logo\.svg"/,
+  );
 });
 
 test('a card with nothing to tick carries no checklist', () => {
