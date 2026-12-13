@@ -76,6 +76,12 @@ browser build need not be the one `package.json` pins — which fails at launch 
 `Executable doesn't exist … chromium-<n>`. The core package's own CLI installs the
 exact revision, so the number always matches.
 
+On Linux with no browser of Playwright's, the runner falls back to
+`/usr/local/bin/chromium`, `/usr/bin/chromium` and `/usr/bin/google-chrome`.
+A headless server is fine for figures and `--video`; a flow with a login needs
+a display (see [A capture host with no display](#a-capture-host-with-no-display)
+below).
+
 ## Try it in 30 seconds — no account, no network
 
 The repo ships a fixture app that is hostile in the three ways real apps are: a
@@ -763,6 +769,22 @@ that needed it instead of silently capturing a login form.
 Driving this from another host (a Mac you can `ssh` to, while you click in the
 window over Screen Sharing) works: pass `--login-done-file /tmp/signed-in`, and
 the script waits for that file instead of a keypress.
+
+### A capture host with no display
+
+`--profile` launches a persistent context **with a window**, so `--login` needs a
+display. A headless Linux server has none: `Xvfb` can provide one, but the window
+then opens where no human can see it, and the point of `--login` is that a human
+types their own password and clears their own human check.
+
+The profile cannot be moved to fix this — the session lives on the host that
+created it, and copying it means copying cookies. Move the **run** instead: pick
+a host with a real display (a Mac over Screen Sharing) before step 1 of the loop.
+Headless figures and `--video` are unaffected and stay on the server.
+
+That choice also fixes reachability: `baseUrl` must be resolvable from the
+capture host, and an app listening on another machine's `127.0.0.1` needs a
+tunnel before any plan can run against it.
 
 ## Flags
 

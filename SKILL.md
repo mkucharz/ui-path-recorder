@@ -1,6 +1,6 @@
 ---
 name: path-recorder
-description: Record a reproducible path through a live UI and turn it into documentation-quality figures — a tutorial walkthrough, a runbook, a release-note screenshot set — or a walkthrough video a person can actually watch. Use when asked to capture screenshots of a web app, re-shoot stale docs figures, build a screenshot pipeline for a tutorial, record a demo/walkthrough video of a flow, or write a scripted UI walkthrough that a human signs into once and then runs unattended. Handles login walls, cookie banners, theme/locale pinning, clipping to the subject, reviewable run directories, failure evidence, and humanized recording (visible pointer, curved travel, typing cadence, seeded and replayable).
+description: Record a reproducible path through a live UI and turn it into documentation-quality figures — a tutorial walkthrough, a runbook, a release-note screenshot set — or a walkthrough video a person can actually watch. Use when asked to capture screenshots of a web app, re-shoot stale docs figures, build a screenshot pipeline for a tutorial, record a demo/walkthrough video of a flow, or write a scripted UI walkthrough that a human signs into once and then runs unattended. Handles login walls, cookie banners, theme/locale pinning, clipping to the subject, reviewable run directories, failure evidence, and humanized recording (visible pointer, curved travel, typing cadence, seeded and replayable). Also covers choosing the capture host — headless on a Linux server, or a Mac with a display when the flow needs a login — and why a session profile cannot be moved between them.
 ---
 
 # path-recorder
@@ -51,6 +51,33 @@ package's CLI installs the revision `package.json` pins.
 Not for: pixel-diffing a design system, load testing, or anything that needs to
 assert on behaviour rather than on what a reader will see — use Playwright tests
 for that, and this tool for the pictures.
+
+## Where it runs
+
+The capture runs **on one host, start to finish**. `--profile` keeps the session
+in a browser profile on that host, and a profile is never exported or
+transferred, so a login flow signs in where the capture happens.
+
+| Host | Headless figures | `--video` | `--login` |
+|---|---|---|---|
+| Linux server, no `DISPLAY` | yes | yes | no — the window opens where nobody is looking |
+| Mac reachable over Screen Sharing | yes | yes | yes |
+
+- On a headless Linux host the runner falls back to `/usr/local/bin/chromium` or
+  the Playwright cache and needs nothing else. `Xvfb` provides a display but not
+  a person, so it does not make `--login` usable.
+- A flow that needs a login runs on a Mac you can watch (`--login --profile
+  .profile`), and an agent on that host can wait for `--login-done-file` while
+  the human signs in over Screen Sharing.
+- Check reachability before writing the plan: `baseUrl` has to resolve from the
+  capture host. An app bound to `127.0.0.1` on another machine needs a tunnel
+  first; a plan whose first `goto` cannot connect fails without useful evidence.
+- Use `CHROME=<path>` or `--channel chrome` when the host's browser is not the
+  bundled Playwright build.
+
+Use whatever browser tool you have to *find selectors* — `agent-browser`, a
+devtools MCP, the app's own source. Do not produce figures with those tools: the
+guards, clipping, humanizing and `review.html` only exist here.
 
 ## The loop
 
