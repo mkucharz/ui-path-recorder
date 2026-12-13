@@ -97,6 +97,17 @@ environment — a real plan names its own, usually `"${INSTANCE_URL}"` and
 `{"env": "SHOT_PASSWORD"}`. The password value here is arbitrary; the fixture
 accepts anything.
 
+Runs land in `./captures` by default, which is right for this repo's fixtures.
+When driving another project, point the output at that project so its demos do
+not pile up in the skill checkout:
+
+```bash
+PATH_RECORDER_CAPTURES=/path/to/project/.artifacts/captures \
+  node scripts/path-shots.mjs /path/to/project/plans/flow.plan.json --video --review
+```
+
+Keep `.artifacts/` in that project's `.gitignore`; commit plans, not captures.
+
 The same flow is recorded as a walkthrough by `test/plans/fixture-video.plan.json`:
 
 ```bash
@@ -757,7 +768,7 @@ the script waits for that file instead of a keypress.
 
 | Flag | |
 |---|---|
-| `--out <dir>` | run directory (default `captures/<tutorial>-<timestamp>`) |
+| `--out <dir>` | run directory (default `$PATH_RECORDER_CAPTURES/<tutorial>-<timestamp>`, or `./captures` when unset) |
 | `--only <id>` | replay the plan up to that figure and stop |
 | `--review` | write `review.html` |
 | `--profile <dir>` | keep the session in a profile on this host (implies a visible window) |

@@ -112,7 +112,8 @@ const USAGE = `usage:
   node scripts/path-shots.mjs --login --login-url <url> [--profile <dir>] [--login-done-file <path>]
 
   --only <id>       replay the plan up to that shot and stop
-  --out <dir>       run directory (default: captures/<tutorial>-<timestamp>)
+  --out <dir>       run directory (default: $PATH_RECORDER_CAPTURES/<tutorial>-<timestamp>,
+                    or ./captures when that is unset)
   --review          write review.html: every figure with its size and the text it asserts,
                     plus the video with chapter links when there is one
   --profile <dir>   keep the session in a browser profile on this host (implies a visible window)
@@ -281,7 +282,11 @@ if (planErrors) {
 }
 
 const OUT = path.resolve(
-  outFlag ?? path.join('captures', `${plan?.tutorial ?? plan?.instance ?? path.basename(planPath ?? 'run').replace(/\.plan\.json$/, '')}-${stamp}`),
+  outFlag ??
+    path.join(
+      process.env.PATH_RECORDER_CAPTURES ?? 'captures',
+      `${plan?.tutorial ?? plan?.instance ?? path.basename(planPath ?? 'run').replace(/\.plan\.json$/, '')}-${stamp}`,
+    ),
 );
 const FAILED = path.join(OUT, 'failures');
 const metaPath = path.join(OUT, '.shots.json');
