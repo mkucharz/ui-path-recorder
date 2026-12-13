@@ -71,6 +71,24 @@ operator's everyday Chrome drags their extensions in (a password manager's
 autofill menu is injected into the page DOM and lands inside the screenshot),
 their locale, and their saved accounts.
 
+## A capture host with no display
+
+**`--profile` opens a window, so `--login` needs a display — and a display is not
+a person.** A headless Linux server has no `DISPLAY`; `Xvfb` or `xvfb-run` will
+give Chromium one, and the login window then opens where nobody can see it. That
+is worse than failing: the runner sits in the login step, timing out, or (with
+`--login-done-file`) waits forever for a human who cannot reach the window.
+
+Headless figures and `--video` are unaffected — a Linux server is the right host
+for those. The mistake is picking that host for a flow that needs a login and
+discovering it at step 6, after the plan is written. The profile cannot be moved
+to the Mac afterwards: it holds the session cookies, and copying it means copying
+a credential. Decide the host before the first run.
+
+The same decision covers reachability: `baseUrl` must resolve from the capture
+host, and a service bound to another machine's `127.0.0.1` needs a tunnel first.
+Unreachable is not a plan bug, but it fails as one.
+
 ## OAuth consent screens
 
 A consent screen appears on the first run and is skipped on subsequent ones once
