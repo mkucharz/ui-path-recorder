@@ -38,7 +38,7 @@
     "prepare": "node --check scripts/path-shots.mjs"
   },
   "dependencies": {
-    "playwright-core": "^1.65.1"
+    "playwright-core": "^1.66.1"
   },
   "optionalDependencies": {
     "sharp": "^0.35.6"
