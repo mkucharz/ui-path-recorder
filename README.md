@@ -98,8 +98,8 @@ open captures/fixture-*/review.html
 Those two environment variables belong to the *fixture plan*, not to the tool:
 the plan declares `"baseUrl": "${FIXTURE_URL}"` and `"password": {"env": "FIXTURE_PASSWORD"}`,
 so it runs against whatever port the server bound and keeps a credential out of
-the committed plan. `${...}` resolves from the plan's `vars`, then the
-environment — a real plan names its own, usually `"${INSTANCE_URL}"` and
+the committed plan. `${...}` resolves from the plan's `vars`; only
+`baseUrl` may name an environment variable without declaring it — a real plan names its own, usually `"${INSTANCE_URL}"` and
 `{"env": "SHOT_PASSWORD"}`. The password value here is arbitrary; the fixture
 accepts anything.
 
@@ -203,7 +203,7 @@ captures/signin-2026-01-01T10-00-00/
   .shots.json          ← capture ratio per figure (real px → CSS px)
   .timeline.json       ← where each step started/ended, and the video chapters
   .vars.json           ← values scraped off the page, mode 600 (only if setVar ran)
-  failures/            ← only on failure: the page, its DOM, and its controls
+  failures/            ← only on failure: the page, its DOM, and its controls, secrets redacted
   trace.zip, video/    ← only with --trace / --video (video/01-main.webm, one per tab,
                          and 01-main.vtt beside it when the plan has captions)
 ```
@@ -466,6 +466,9 @@ gitignored `.env` in the directory the run starts in (copied from
 `.env.example`). The file is the safer of the two: a key exported in a shell is a
 key in a shell history, and an environment variable in a CI log is a key in a CI
 log. Nothing here prints the value, and `.gitignore` keeps the file out of git.
+A `.env` supplies the key, the default voice and the values a plan asks for, and
+nothing else: `CHROME`, `ELEVENLABS_API_URL` and the `PATH_RECORDER_*` settings
+are read from the real environment only.
 It takes `--narration-model` (default `eleven_multilingual_v2`) and a voice that
 is a name or an id. A name is resolved against the voices the key can see, which
 needs the `voices_read` permission; an id is used as given, so a key scoped to
@@ -803,11 +806,22 @@ tunnel before any plan can run against it.
 | `--video-fps <n>` | video frame rate (default 25) |
 | `--video-size <WxH>` | shrink the video canvas (default: the viewport). Must have the viewport's shape and be no larger than it — Playwright never scales a recording up, it pads the canvas with a band, so the run is refused instead. 1080p comes from the plan's viewport (`1920x1080`), not from this flag |
 | `--poster <id>` | figure to show in the player before play (default: the first frame) |
-| `--trace` | write `<out>/trace.zip`; open with `npx playwright-core show-trace` |
+| `--trace` | write `<out>/trace.zip`; open with `npx playwright-core show-trace`. It records every typed value, passwords included: do not share it |
 | `--vars-out <f>` | where `setVar` values go (default `<out>/.vars.json`, mode 600) |
 | `--no-trim` | do not crop dead space (needs no `sharp`) |
 | `--channel <name>` | launch a specific channel (`chrome`, `msedge`, `chromium`) |
 | `CHROME=<path>` | launch a specific binary instead of the bundled browser |
+
+## Running a plan somebody else wrote
+
+Read it first: a plan drives a browser with your session and types what it is
+told. Its `vars` list every environment variable it can read besides the ones in
+`baseUrl`, and the run prints those names as `env read by the plan: …` before the
+first step. `tutorial` and shot ids cannot leave the run directory.
+
+`failures/` has environment values and `setVar` values redacted and their fields
+masked, but a page can show private data of its own, so look before you share it.
+`trace.zip` and `.vars.json` hold credentials as they are.
 
 ## Figures → web assets
 

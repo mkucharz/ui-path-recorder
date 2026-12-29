@@ -42,6 +42,7 @@ function fakePage({ width = 900, height = 700, box = { x: 100, y: 100, width: 12
   };
   const locator = {
     waitFor: async () => calls.push('waitFor'),
+    scrollIntoViewIfNeeded: async () => calls.push('scrollIntoView'),
     click: async (opts) => calls.push(opts?.trial ? 'click:trial' : 'click'),
     boundingBox: async () => box,
     focus: async () => calls.push('focus'),
@@ -115,7 +116,8 @@ test('a humanized click travels, dwells, presses — and checks actionability fi
   await humanizer.click(locator);
 
   assert.equal(calls[0], 'waitFor', 'the target must be visible before aiming');
-  assert.equal(calls[1], 'click:trial', 'actionability runs before the mouse moves');
+  assert.equal(calls[1], 'scrollIntoView', 'a target below the fold is brought into the frame first');
+  assert.equal(calls[2], 'click:trial', 'actionability runs before the mouse moves');
   assert.ok(moves.filter((m) => !m.down && !m.up).length > 1, 'the pointer moved in more than one event');
   const down = moves.findIndex((m) => m.down);
   const up = moves.findIndex((m) => m.up);

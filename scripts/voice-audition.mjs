@@ -139,6 +139,9 @@ if (dotenv.loaded) process.stdout.write(`  env: loaded ${path.basename(dotenv.lo
 else if (dotenv.reason && !['no .env', 'ELEVENLABS_API_KEY is already set'].includes(dotenv.reason)) {
   process.stderr.write(`  env: ${dotenv.reason}\n`);
 }
+if (dotenv.ignored.length) {
+  process.stderr.write(`  warning: .env sets ${dotenv.ignored.join(', ')}, which is only read from the real environment — ignored\n`);
+}
 const key = (process.env.ELEVENLABS_API_KEY ?? '').trim();
 if (!key) {
   console.error('voice-audition needs ELEVENLABS_API_KEY — put it in .env (see .env.example) or export it');

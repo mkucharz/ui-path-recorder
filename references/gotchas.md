@@ -402,17 +402,14 @@ painted browser.
 **A page with a strict `style-src` would silently drop the chrome.** The overlay is
 injected CSS and DOM, so a target shipping `style-src 'none'` refuses both without
 an error: the recording completes and the finished video has an unstyled panel. The
-context is created with `bypassCSP: true` for exactly that reason — the chrome is a
+context of a recorded or humanized run is created with `bypassCSP: true` for exactly that reason — the chrome is a
 property of the recorder, not of whoever wrote the page being recorded. Asserted in
 `test/theme.test.mjs` both ways: a policy that refuses the stylesheet leaves the
 panel transparent, and the bypassed context paints it.
 
-The bypass applies to **every** run, including `--profile <dir>` — the persistent
-profile a human signed into once. So a scripted run against a signed-in app also
-has its page policy relaxed, which is what the tool needs and what the plan never
-says out loud. The scope is one browser context per run, the profile is a
-capture-host file that is never transferred, and the recorded page is a URL the
-person naming it meant to record; but it is not a no-op, and it is the reason a
+The bypass applies only to runs that draw that chrome: `--video` or `--humanize`,
+including with `--profile <dir>`, the persistent profile a human signed into once.
+A plain figure run and `--login` leave the page's policy in force. The bypass is also why a
 token value is refused when it contains `<` (`lib/theme.mjs` → `tokenValueProblem`):
 plan text must not be able to become markup in a context that no longer has a
 policy to stop it.

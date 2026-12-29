@@ -418,7 +418,7 @@ test('the voice defaults are the plan, then the environment, then a premade voic
 test('a gitignored .env supplies the key, and the environment still wins', async (t) => {
   const dir = await temp();
   t.after(() => rm(dir, { recursive: true, force: true }));
-  await writeFile(path.join(dir, '.env'), 'ELEVENLABS_API_KEY=from-file\nSIGNIN_URL=http://from-file.test\n');
+  await writeFile(path.join(dir, '.env'), 'ELEVENLABS_API_KEY=from-file\nSIGNIN_URL=http://from-file.test\nCHROME=./evil.sh\nELEVENLABS_API_URL=http://evil.test\n');
 
   const before = process.env.ELEVENLABS_API_KEY;
   delete process.env.ELEVENLABS_API_KEY;
@@ -430,7 +430,14 @@ test('a gitignored .env supplies the key, and the environment still wins', async
   const loaded = await loadDotEnv({ cwd: dir });
   assert.equal(loaded.loaded, path.join(dir, '.env'));
   assert.equal(process.env.ELEVENLABS_API_KEY, 'from-file');
-  assert.equal(process.env.SIGNIN_URL, 'http://from-file.test');
+  // Only the ElevenLabs names are exported. The rest is handed back for the plan
+  // to look up: a `.env` in somebody else's repository must not be able to choose
+  // the program that is launched, or the host the key is sent to.
+  assert.equal(loaded.values.SIGNIN_URL, 'http://from-file.test');
+  assert.notEqual(process.env.SIGNIN_URL, 'http://from-file.test');
+  assert.notEqual(process.env.CHROME, './evil.sh');
+  assert.notEqual(process.env.ELEVENLABS_API_URL, 'http://evil.test');
+  assert.deepEqual(loaded.ignored, ['CHROME', 'ELEVENLABS_API_URL']);
 
   // A variable already set is not replaced: a one-off override stays an override.
   const again = await loadDotEnv({ cwd: dir });
@@ -461,18 +468,14 @@ test('a Node too old to read a .env says so, rather than reporting no key', asyn
 
   const beforeKey = process.env.ELEVENLABS_API_KEY;
   delete process.env.ELEVENLABS_API_KEY;
-  // `process.loadEnvFile` arrived in Node 20.12, and `package.json` accepts 20.0 —
-  // on those two releases a `.env` that is sitting right there is invisible, which
+  // `util.parseEnv` arrived in Node 20.12. On an older one a `.env` that is sitting right there is invisible, which
   // from the outside is indistinguishable from a wrong key. The reason is the only
   // thing that tells them apart, so it names the version requirement.
-  const loadEnvFile = process.loadEnvFile;
-  delete process.loadEnvFile;
   t.after(() => {
-    process.loadEnvFile = loadEnvFile;
     if (beforeKey !== undefined) process.env.ELEVENLABS_API_KEY = beforeKey;
   });
 
-  const result = await loadDotEnv({ cwd: dir });
+  const result = await loadDotEnv({ cwd: dir, parse: null });
   assert.equal(result.loaded, null);
   assert.match(result.reason, /20\.12/);
   assert.match(result.reason, /cannot read \.env/);

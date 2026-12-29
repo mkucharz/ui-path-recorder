@@ -174,6 +174,7 @@ Two techniques make the loop fast:
 
 If a run dies *after* an expensive step, its `.vars.json` keeps what it scraped —
 so the retry plan can pick up where it stopped instead of repeating the setup.
+Only scraped values are in it; the ones from the environment are still there.
 
 ## 7. Data in the figures
 
