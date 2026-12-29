@@ -1332,8 +1332,19 @@ try {
       // that never mounts (blank body), or an error boundary. Retry each a few
       // times before giving up.
       const GOTO_TRIES = 5;
+      const BOOT_MS = 3500;
       const isAuthBounce = (href) =>
         /\/(login|signin|sign-in|auth)(\/|\?|#|$)/i.test(new URL(href).pathname + '/');
+      // A plan that opens the login page is where it meant to be, not bounced.
+      const wantsAuth = isAuthBounce(target);
+      const landed = async () => {
+        const bodyText = (await page.locator('body').innerText().catch(() => '')) || '';
+        const onScreen = bodyText.replace(/\s+/g, ' ').trim();
+        if (!wantsAuth && isAuthBounce(page.url())) return `bounced to auth (${redactor.redact(page.url())})`;
+        if (!onScreen) return 'landed blank';
+        if (/reload page/i.test(onScreen)) return 'landed blank (error boundary)';
+        return null;
+      };
       for (let attempt = 1; ; attempt++) {
         try {
           await page.goto(target, { waitUntil: 'domcontentloaded' });
@@ -1348,18 +1359,20 @@ try {
         }
         // Give the SPA a beat to boot, then self-heal the transient post-navigation
         // failure modes: auth bounce, unmounted JS bundle, or an error boundary.
-        await new Promise((r) => setTimeout(r, 3500));
-        if (attempt < GOTO_TRIES) {
-          const bodyText = (await page.locator('body').innerText().catch(() => '')) || '';
-          const onScreen = bodyText.replace(/\s+/g, ' ').trim();
-          if (isAuthBounce(page.url())) {
-            console.log(`  goto bounced to auth (${redactor.redact(page.url())}) — retry ${attempt}/${GOTO_TRIES - 1}`);
-            continue;
-          }
-          if (!onScreen || /reload page/i.test(onScreen)) {
-            console.log(`  goto landed blank${onScreen ? ' (error boundary)' : ''} — retry ${attempt}/${GOTO_TRIES - 1}`);
-            continue;
-          }
+        // A quiet network ends the beat early: bundles are loaded and the session
+        // check has answered. Sleeping the whole of it every time put seconds of
+        // dead air into a recording after each navigation. A page that looks wrong
+        // gets the rest of the beat before it is judged.
+        const bootBy = Date.now() + BOOT_MS;
+        await page.waitForLoadState('networkidle', { timeout: BOOT_MS }).catch(() => {});
+        let problem = await landed();
+        while (problem && Date.now() < bootBy) {
+          await new Promise((r) => setTimeout(r, 250));
+          problem = await landed();
+        }
+        if (problem && attempt < GOTO_TRIES) {
+          console.log(`  goto ${problem} — retry ${attempt}/${GOTO_TRIES - 1}`);
+          continue;
         }
         break;
       }
@@ -1684,12 +1697,12 @@ try {
   // The scraped values survive the failure too: a plan that dies after an
   // install must not need a second install to be retried.
   await writeVars();
+  timeline.close();
   // The recording is finished first: a video's file only exists once the
   // context closes, and the review sheet links it.
   await shutdown();
   await logVideo();
   timeline.setVideos(videoFiles);
-  timeline.close();
   // Before the timeline is written, so `.timeline.json` names the `.vtt` beside
   // each recording: the two files are copied around together.
   await writeCaptions().catch(() => {});
@@ -1717,10 +1730,12 @@ try {
   process.exit(1);
 }
 
+// Closed before the recorders stop: flushing the encoder takes a second or so that
+// is in no recording, and it would be counted as the last step's time.
+timeline.close();
 await shutdown();
 await logVideo();
 timeline.setVideos(videoFiles);
-timeline.close();
 await writeFile(metaPath, JSON.stringify(shotMeta, null, 2) + '\n');
 await writeVars();
 await writeCaptions();
