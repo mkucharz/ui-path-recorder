@@ -9,6 +9,7 @@
   "properties": {
     "tutorial": {
       "type": "string",
+      "pattern": "^(?!\\.{1,2}$)[^/\\\\\\u0000-\\u001f]*$",
       "description": "Name of the walkthrough. Becomes the default run directory name and the review sheet's title."
     },
     "description": {
@@ -17,6 +18,7 @@
     },
     "instance": {
       "type": "string",
+      "pattern": "^(?!\\.{1,2}$)[^/\\\\\\u0000-\\u001f]*$",
       "description": "Which deployment the plan runs against (dev, staging, a local stack)."
     },
     "baseUrl": {
@@ -69,7 +71,7 @@
     "video": { "$ref": "#/$defs/video" },
     "vars": {
       "type": "object",
-      "description": "Values interpolated as ${name}. Prefer `literal` with neutral data for anything a figure will show; use `env` for credentials.",
+      "description": "Values interpolated as ${name}. An environment variable must be declared here to be used anywhere but `baseUrl`. Prefer `literal` with neutral data for anything a figure will show; use `env` for credentials.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
@@ -262,7 +264,7 @@
       "additionalProperties": false,
       "required": ["id"],
       "properties": {
-        "id": { "type": "string", "description": "Figure id; also the file name (<id>.png). Unique within a plan." },
+        "id": { "type": "string", "pattern": "^(?!\\.{1,2}$)[^/\\\\\\u0000-\\u001f]+$", "description": "Figure id; also the file name (<id>.png), so it holds no path separator. Unique within a plan." },
         "clip": {
           "oneOf": [
             { "type": "string", "description": "Selector whose bounding box is the subject." },

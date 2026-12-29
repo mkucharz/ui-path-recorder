@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # The workflows pin actions to commits, which never move on their own.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly

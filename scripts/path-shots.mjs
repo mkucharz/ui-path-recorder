@@ -58,11 +58,12 @@
  * hidden before every figure and every piece of evidence, and `--no-humanize`
  * records the raw machine-speed cut instead.
  */
-import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { createVars, loadPlan, narrationCaptionWarnings, PlanError } from '../lib/plan.mjs';
 import { writeEvidence } from '../lib/evidence.mjs';
+import { createRedactor } from '../lib/redact.mjs';
 import { writeReview } from '../lib/review.mjs';
 import { createHuman, resolveOptions } from '../lib/human.mjs';
 import { buildVtt, cuesForRecording, vttFor } from '../lib/captions.mjs';
@@ -248,9 +249,9 @@ const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 /**
  * A gitignored `.env` in the working directory, for what should not be typed
  * into a shell: `ELEVENLABS_API_KEY`, and the `SIGNIN_URL`-style values a plan
- * expands. Variables already in the environment win (that is
- * `process.loadEnvFile`'s own behaviour, not a rule added here), so a one-off
- * `SIGNIN_URL=… node …` still overrides the file.
+ * expands. Variables already in the environment win, so a one-off
+ * `SIGNIN_URL=… node …` still overrides the file. The recorder's own settings
+ * (`CHROME`, `PATH_RECORDER_*`, …) are never taken from it: see `loadDotEnv`.
  */
 const dotenv = await loadDotEnv();
 if (dotenv.loaded) console.log(`  env: loaded ${path.relative(process.cwd(), dotenv.loaded) || '.env'}`);
@@ -261,6 +262,12 @@ if (dotenv.loaded) console.log(`  env: loaded ${path.relative(process.cwd(), dot
 else if (dotenv.reason && !['no .env', 'ELEVENLABS_API_KEY is already set'].includes(dotenv.reason)) {
   console.log(`  env: ${dotenv.reason}`);
 }
+// Where a plan's variables are looked up. Kept apart from `process.env`, so
+// nothing the file says reaches the browser or ffmpeg.
+const planEnv = { ...dotenv.values, ...process.env };
+if (dotenv.ignored.length) {
+  console.warn(`  warning: .env sets ${dotenv.ignored.join(', ')}, which is only read from the real environment — ignored`);
+}
 
 // A plan is validated before a browser opens: a mistyped step key is otherwise
 // a step that silently does nothing.
@@ -268,7 +275,7 @@ let plan = null;
 let planErrors = null;
 if (planPath) {
   try {
-    const loaded = await loadPlan(planPath);
+    const loaded = await loadPlan(planPath, { env: planEnv });
     plan = loaded.plan;
     for (const warning of loaded.warnings) console.warn(`  warning: ${warning}`);
   } catch (error) {
@@ -685,8 +692,9 @@ const contextOpts = {
   // arrives unstyled. The recording keeps going, so the failure lands in the
   // finished video rather than in the run. Bypassing the policy is what makes the
   // chrome a property of the recorder instead of a property of whoever wrote the
-  // page being recorded.
-  bypassCSP: true,
+  // page being recorded. A run that draws no chrome has no reason to switch off a
+  // page's own protection, least of all with a signed-in `--profile`.
+  bypassCSP: !loginMode && (video || humanizeOn),
   // A video of an app whose every transition is switched off reads as a series
   // of stills. Figures are unaffected — a shot disables animations itself.
   reducedMotion: plan?.reducedMotion ?? (video ? 'no-preference' : 'reduce'),
@@ -830,7 +838,11 @@ const shutdown = async () => {
   }
   if (trace) {
     await mkdir(OUT, { recursive: true });
-    await context.tracing.stop({ path: path.join(OUT, 'trace.zip') }).catch(() => {});
+    const file = path.join(OUT, 'trace.zip');
+    await context.tracing
+      .stop({ path: file })
+      .then(() => chmod(file, 0o600))
+      .catch(() => {});
   }
   await context.close().catch(() => {});
   if (browser) await browser.close().catch(() => {});
@@ -1102,9 +1114,17 @@ if (trace) await context.tracing.start({ screenshots: true, snapshots: true });
 let vars;
 let expand;
 let baseUrl;
+const redactor = createRedactor();
 try {
-  ({ vars, expand } = createVars(plan));
-  baseUrl = expand(plan.baseUrl).replace(/\/$/, '');
+  const built = createVars(plan, { env: planEnv });
+  ({ vars, expand, baseUrl } = built);
+  for (const [name, value] of built.secrets) redactor.add(name, value);
+  // Names only, and always: what a plan reads from this machine is the one thing
+  // to check before running a plan somebody else wrote.
+  if (built.envNames.length) console.log(`  env read by the plan: ${built.envNames.join(', ')}`);
+  if (trace && built.secrets.length) {
+    console.warn('  warning: trace.zip records every value the plan types, passwords included — do not share it');
+  }
 } catch (error) {
   console.error(`\n  ${error.message}\n`);
   console.error('  a plan var reads an environment variable; export it, or use a "literal" value.\n');
@@ -1174,6 +1194,8 @@ async function assertTheme(step) {
 }
 
 let masks = [];
+/** Fields a secret was typed into or read from: painted over in failure evidence. */
+let secretFields = [];
 let wrote = 0;
 const shots = [];
 let lastExpect = [];
@@ -1185,14 +1207,21 @@ let shotMeta = {};
 /**
  * `--vars-out` keeps what `setVar` read, so a run that fails after an install
  * can be retried without creating a second one. It holds credentials: mode 600,
- * written inside the run directory, never committed. It is written by default
+ * written inside the run directory, never committed. Only scraped values are written: one
+ * that came from the environment is still there for the retry. It is written by default
  * because the failure that loses it is the expensive one.
  */
 const scraped = new Set();
 async function writeVars() {
   if (!scraped.size) return;
   const target = path.resolve(varsOut ?? path.join(OUT, '.vars.json'));
-  await writeFile(target, JSON.stringify(vars, null, 2) + '\n', { mode: 0o600 });
+  const kept = Object.fromEntries([...scraped].map((name) => [name, vars[name]]));
+  // `mode` applies only to a file `writeFile` creates. One that already exists is
+  // closed to others first, before the values are in it.
+  await chmod(target, 0o600).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  await writeFile(target, JSON.stringify(kept, null, 2) + '\n', { mode: 0o600 });
   console.log(`  vars: ${path.relative(process.cwd(), target)} (mode 600, ${scraped.size} value(s))`);
 }
 
@@ -1271,7 +1300,7 @@ try {
     // survive both.
     if (step.when?.url && !new RegExp(step.when.url).test(page.url())) {
       record.skip('when:url');
-      console.log(`  skip ${label} (at ${page.url().slice(0, 80)})`);
+      console.log(`  skip ${label} (at ${redactor.redact(page.url()).slice(0, 80)})`);
       continue;
     }
     // A screen that only some deployments show can keep the same URL as the one
@@ -1311,7 +1340,7 @@ try {
         } catch (e) {
           const transient = /ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET|ERR_CONNECTION_REFUSED|ERR_CONNECTION_CLOSED|ERR_CONNECTION_ABORTED|ERR_ABORTED|ERR_TIMED_OUT|ERR_EMPTY_RESPONSE|ERR_HTTP2|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED/.test(String(e.message));
           if (attempt < GOTO_TRIES && transient) {
-            console.log(`  goto retry ${attempt}/${GOTO_TRIES - 1}: ${String(e.message).split('\n')[0]}`);
+            console.log(`  goto retry ${attempt}/${GOTO_TRIES - 1}: ${redactor.redact(e.message).split('\n')[0]}`);
             await new Promise((r) => setTimeout(r, 2000 * attempt));
             continue;
           }
@@ -1324,7 +1353,7 @@ try {
           const bodyText = (await page.locator('body').innerText().catch(() => '')) || '';
           const onScreen = bodyText.replace(/\s+/g, ' ').trim();
           if (isAuthBounce(page.url())) {
-            console.log(`  goto bounced to auth (${page.url()}) — retry ${attempt}/${GOTO_TRIES - 1}`);
+            console.log(`  goto bounced to auth (${redactor.redact(page.url())}) — retry ${attempt}/${GOTO_TRIES - 1}`);
             continue;
           }
           if (!onScreen || /reload page/i.test(onScreen)) {
@@ -1335,6 +1364,9 @@ try {
         break;
       }
       await human.arrive();
+    }
+    for (const spec of [step.fill, step.type]) {
+      if (spec && redactor.holds(expand(spec.value))) secretFields.push(page.locator(expand(spec.selector)));
     }
     if (step.fill) {
       await human.fill(page.locator(expand(step.fill.selector)), expand(step.fill.value));
@@ -1383,12 +1415,13 @@ try {
       page = await trackPage(popup);
       page.setDefaultTimeout(20_000);
       masks = [];
+      secretFields = [];
       // The step's chapter stays on the tab the click was dispatched in — that is
       // where the click is visible. The new tab's content is the next step's
       // subject, and its recording starts at zero, so seeking it here would land
       // on a screen this step never showed.
       await human.arrive();
-      console.log(`  new tab: ${page.url()}`);
+      console.log(`  new tab: ${redactor.redact(page.url())}`);
     }
     // Third-party pages settle with their own timers (a redirect that renders a
     // second form), and there is no element to wait for yet when the point of
@@ -1423,6 +1456,8 @@ try {
       if (!value) fail(label, `setVar "${spec.name}" read nothing from ${spec.from.selector}`);
       vars[spec.name] = value;
       scraped.add(spec.name);
+      redactor.add(spec.name, value);
+      secretFields.push(el);
       // Never the value: half of these are credentials.
       console.log(`  var ${spec.name} <- ${spec.from.selector} (${value.length} chars)`);
     }
@@ -1491,8 +1526,8 @@ try {
     const isSelectorGuard = step.expect && typeof step.expect === 'object' && !Array.isArray(step.expect);
     if (step.expect) {
       lastExpect = isSelectorGuard
-        ? [].concat(step.expect.selector).map((s) => `element ${expand(s)}`)
-        : [].concat(expand(step.expect));
+        ? [].concat(step.expect.selector).map((s) => redactor.redact(`element ${expand(s)}`))
+        : [].concat(expand(step.expect)).map(redactor.redact);
     }
     if (step.expect || step.shot) await assertLanguage(label);
     if (step.expect) {
@@ -1512,7 +1547,7 @@ try {
         const body = flat(await page.locator('body').innerText());
         for (const needle of [].concat(expand(step.expect))) {
           if (!body.includes(flat(needle))) {
-            fail(label, `expected page text ${JSON.stringify(needle)}\n  got: ${body.slice(0, 400)}`);
+            fail(label, `expected page text ${JSON.stringify(needle)}\n  got: ${redactor.redact(body).slice(0, 400)}`);
           }
         }
       }
@@ -1624,16 +1659,26 @@ try {
   }
 } catch (error) {
   if (!error.step && currentStep) error.step = currentStep;
+  // Playwright quotes the value it was typing in its own call log.
+  const message = redactor.redact(error.message);
   if (error.step) {
-    console.error(`\n  FAILED at step ${error.step}: ${error.message}`);
+    console.error(`\n  FAILED at step ${error.step}: ${message}`);
     // Evidence is a picture of the page, not of the pointer — and the same
     // pause that keeps it out of a figure keeps it out of the video.
     recorderFor(page)?.pause();
     await human.hideCursor();
-    const stem = await writeEvidence({ page, dir: FAILED, step: error.step, message: error.message }).catch(() => null);
+    const stem = await writeEvidence({
+      page,
+      dir: FAILED,
+      step: error.step,
+      message,
+      redact: redactor.redact,
+      mask: masks.concat(secretFields),
+      maskColor: plan.maskColor ?? '#0a0e14',
+    }).catch(() => null);
     if (stem) console.error(`  evidence: ${path.relative(process.cwd(), stem)}.{png,html,txt}`);
   } else {
-    console.error(`\n  FAILED: ${error.message}`);
+    console.error(`\n  FAILED: ${message}`);
   }
   await writeFile(metaPath, JSON.stringify(shotMeta, null, 2) + '\n').catch(() => {});
   // The scraped values survive the failure too: a plan that dies after an

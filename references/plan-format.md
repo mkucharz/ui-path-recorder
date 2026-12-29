@@ -30,8 +30,11 @@ Machine-readable version: [`../plans/schema.json`](../plans/schema.json).
 
 ## Vars
 
-Interpolated into any string value as `${name}`. Resolution order: the plan's
-`vars`, then the process environment.
+Interpolated into any string value as `${name}`. A name resolves from the
+plan's `vars`, or from an earlier `setVar`. An environment variable has to be
+declared here to be used; only `baseUrl` may name one directly
+(`"${INSTANCE_URL}"`). So this block is the whole list of what a plan reads from
+the machine it runs on.
 
 ```json
 "vars": {

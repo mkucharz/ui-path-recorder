@@ -34,22 +34,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.tag || github.ref_name }}
           fetch-depth: 0
+          # `gh` publishes with GH_TOKEN, so git needs no stored credential for
+          # install scripts and tests to read.
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
 
       - name: the tag is the version
+        # Through the environment, never pasted into the script: a tag name may
+        # legally hold `$(…)`.
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
-          if [ "v$version" != "${{ inputs.tag || github.ref_name }}" ]; then
-            echo "::error::tag ${{ inputs.tag || github.ref_name }} does not match package.json v$version"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match package.json v$version"
             exit 1
           fi
 
@@ -57,10 +64,10 @@ jobs:
 
       - name: install a browser matching playwright-core
         # `npm test` drives the bundled fixture app in a real browser, so the
-        # release would fail at the checks without this — and it reads the
-        # revision from the installed package rather than pinning it twice, the
-        # same shape `ci.yml` and `pages.yml` use.
-        run: npx --yes "playwright@$(node -p "require('playwright-core/package.json').version")" install --with-deps chromium ffmpeg
+        # release would fail at the checks without this — and it uses the
+        # installed package's own CLI, which the lockfile covers: the same shape
+        # `ci.yml` and `pages.yml` use.
+        run: npx --no-install playwright-core install --with-deps chromium ffmpeg
 
       - name: checks
         run: |
